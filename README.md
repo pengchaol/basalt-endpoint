@@ -1,0 +1,56 @@
+# basalt-endpoint
+
+Hermes gateway plugin that lazily starts the **Basalt** inference engine the
+first time a chat request targets its model — pick the model in the picker and
+chat; the engine starts headless in the background. No more running
+`start-basalt.bat` by hand.
+
+## What it does
+
+- **Lazy start** on the first request matching the configured model alias or
+  port (`pre_api_request` + `pre_auxiliary_call` hooks).
+- Spawns through the gateway's process registry → fully headless (no stray
+  console window), and the server log streams into the desktop app's built-in
+  terminal pane as a clearly named read-only tab.
+- **`/basalt start|stop|status`** chat commands. `stop` re-arms: the next
+  message to the model cold-starts the engine again.
+- **VRAM guard**: refuses to spawn while another stack holds too little free
+  VRAM on the target GPU (`min_free_vram_mib`, `gpu_index`).
+- **Idle auto-stop** (`idle_timeout_minutes`) frees the GPU; crash recovery
+  with backoff; adopts an engine already running on the port.
+- **Dies with the gateway** (Windows `KILL_ON_JOB_CLOSE` job bound at spawn)
+  and — optionally, default on — stops ~20 s after the desktop app exits
+  (`kill_on_app_quit`; the gateway itself outlives an app quit, so the app
+  process is watched directly, armed only when it was running at spawn).
+- **v1.7**: the engine attaches to the requesting chat session (terminal tab +
+  live log) while staying out of the composer's background-task box via the
+  `task_box_hidden` spawn flag; graceful fallback when the gateway/app
+  predates that flag.
+
+## Requirements
+
+- Windows host with the Hermes gateway (process registry access).
+- A Basalt installation providing `start-basalt.bat` (PATH / vcredist / CUDA
+  setup) and `basalt_config.json` (port must match the plugin's `port`
+  setting).
+- `nvidia-smi` on PATH (VRAM guard).
+
+## Install
+
+Copy this directory to the Hermes plugins dir —
+`%LOCALAPPDATA%\hermes\plugins\basalt-endpoint\` on Windows — and restart the
+gateway. Settings live under `plugins.entries.basalt-endpoint.settings`; see
+`plugin.yaml`'s config schema (`model_name`, `port`, `basalt_dir`, `bat`,
+`idle_timeout_minutes`, `min_free_vram_mib`, `gpu_index`, `desktop_tab`,
+`kill_on_app_quit`).
+
+## Note
+
+Defaults are portable: `basalt_dir` falls back to `~/basalt` when unset —
+point it at your Basalt installation (the directory with `start-basalt.bat`
+and `basalt_config.json`), and set `gpu_index` / `min_free_vram_mib` for
+your card.
+
+## Changelog
+
+See the module docstring in `basalt_endpoint.py` (v1.0 → v1.7).
