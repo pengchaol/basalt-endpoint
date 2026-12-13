@@ -26,6 +26,11 @@ chat; the engine starts headless in the background. No more running
   live log) while staying out of the composer's background-task box via the
   `task_box_hidden` spawn flag; graceful fallback when the gateway/app
   predates that flag.
+- **v1.8**: stray-window-proof helpers — every subprocess call passes
+  `CREATE_NO_WINDOW` explicitly, so the watchdog stays window-free even
+  inside a console-less host process — and idle auto-stop restricted to the
+  process that owns (or pinned) the engine, so a second plugin instance can
+  never kill a live engine on a blind idle clock.
 
 ## Requirements
 
@@ -53,4 +58,4 @@ your card.
 
 ## Changelog
 
-See the module docstring in `basalt_endpoint.py` (v1.0 → v1.7).
+See the module docstring in `basalt_endpoint.py` (v1.0 → v1.8).

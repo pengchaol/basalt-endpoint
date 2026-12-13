@@ -1,5 +1,5 @@
 name: basalt-endpoint
-version: "1.7"
+version: "1.8"
 provides_hooks:
   - pre_api_request
   - pre_auxiliary_call
@@ -20,7 +20,10 @@ description: >
   Popen (log file) if the registry is unavailable or desktop_tab is off.
   v1.5: killing the engine on app quit is now the `kill_on_app_quit`
   option (on by default) — turn it off to keep the engine alive after
-  the app exits.
+  the app exits. v1.8: every helper subprocess passes CREATE_NO_WINDOW
+  explicitly (the watchdog also runs inside console-less host processes),
+  and idle auto-stop fires only in the process that owns (or pinned) the
+  engine.
   VRAM guard refuses to spawn while the llama.cpp stack holds the GPU;
   idle auto-stop releases VRAM; crash recovery with backoff; orphan adoption.
   /basalt in chat for status/start/stop.

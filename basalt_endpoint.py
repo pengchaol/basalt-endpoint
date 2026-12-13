@@ -72,6 +72,15 @@ Same lifecycle as lora-endpoint, adapted to Basalt's shape:
   the composer's background-task row stays filtered out. A TypeError
   fallback drops the kwarg on older gateways (row returns, tab still works).
   The statusbar chip click (revealPane('terminal')) lands on the engine tab.
+- v1.8: (a) every console-subsystem helper call (tasklist/nvidia-smi/netstat/
+  taskkill) now passes CREATE_NO_WINDOW explicitly — the watchdog also runs
+  inside companion host processes (e.g. a dashboard) that are spawned
+  DETACHED (console-less), and a flagless child there allocated a fresh
+  console per ~15 s tick while the engine was down: a Windows Terminal
+  window flashing every tick. (b) idle auto-stop now fires only in the
+  process that owns (or pinned) the engine — a second instance (which never
+  sees request activity) was killing the live engine on its own stale idle
+  clock.
 """
 
 import csv
@@ -233,9 +242,17 @@ def _loading_progress() -> str:
 def _basalt_pids():
     """PIDs of all running basalt.exe processes (launcher and engine)."""
     try:
+        # Every console-subsystem helper below carries CREATE_NO_WINDOW
+        # explicitly: the plugin's watchdog runs inside every process that
+        # loads it, and a companion host process (e.g. a dashboard) may be
+        # spawned DETACHED — console-less. A console child without the flag
+        # there gets a fresh console allocation, which Windows hands to
+        # Windows Terminal WITH A WINDOW (the stray-flash bug: a tasklist
+        # window flashing every watchdog tick while the engine is down).
         out = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq basalt.exe", "/FO", "CSV", "/NH"],
-            capture_output=True, text=True, timeout=15).stdout
+            capture_output=True, text=True, timeout=15,
+            creationflags=0x08000000 if os.name == "nt" else 0).stdout
         pids = []
         for line in out.splitlines():
             try:
@@ -258,7 +275,8 @@ def _vram_free_mib():
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits",
              "-i", str(_CFG["gpu_index"])],
-            capture_output=True, text=True, timeout=15).stdout
+            capture_output=True, text=True, timeout=15,
+            creationflags=0x08000000 if os.name == "nt" else 0).stdout
         return int(out.strip().splitlines()[0].strip())
     except Exception:  # noqa: BLE001
         return None
@@ -267,7 +285,8 @@ def _vram_free_mib():
 def _pid_on_port():
     try:
         out = subprocess.run(["netstat", "-ano"], capture_output=True, text=True,
-                             timeout=10).stdout
+                             timeout=10,
+                             creationflags=0x08000000 if os.name == "nt" else 0).stdout
         for line in out.splitlines():
             parts = line.split()
             if (len(parts) >= 5 and parts[1].endswith(f":{_CFG['port']}")
@@ -282,7 +301,8 @@ def _taskkill_basalt_tree() -> None:
     """Kill the whole Basalt process tree; fall back to the port owner."""
     try:
         subprocess.run(["taskkill", "/F", "/T", "/IM", "basalt.exe"],
-                       capture_output=True, timeout=20)
+                       capture_output=True, timeout=20,
+                       creationflags=0x08000000 if os.name == "nt" else 0)
     except Exception:  # noqa: BLE001
         pass
     time.sleep(1.0)
@@ -291,7 +311,8 @@ def _taskkill_basalt_tree() -> None:
         if pid:
             try:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
-                               capture_output=True, timeout=20)
+                               capture_output=True, timeout=20,
+                               creationflags=0x08000000 if os.name == "nt" else 0)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -754,9 +775,18 @@ def _watchdog() -> None:
                         up_since = _state["up_since"]
                     # stably up: any previous fast-fail concern is moot
                     _state["fast_fails"] = 0
-                # idle reclamation covers fresh starts (last request) and adopted
-                # orphans (no request yet -> clock from adoption)
-                if not pinned:
+                    owned = (_state["proc"] is not None
+                             or _state.get("reg_session") is not None)
+                # Idle reclamation only fires in the process that OWNS (or
+                # pinned) the engine. A second plugin instance — e.g. a
+                # companion dashboard process, which never sees request
+                # activity (chats route through the gateway) — would
+                # otherwise kill the live engine on its own blind up_since
+                # clock (caught 2026-12-13: it taskkilled a 3-second-old
+                # spawn). Side effect: a manually started (adopted) engine
+                # is no longer auto-stopped by a non-owning watchdog — use
+                # /basalt stop.
+                if not pinned and owned:
                     ref = max(last_act or 0.0, up_since or 0.0)
                     if ref and (time.time() - ref) > idle_timeout:
                         _stop_server()
