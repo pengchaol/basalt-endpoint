@@ -81,12 +81,18 @@ Same lifecycle as lora-endpoint, adapted to Basalt's shape:
   process that owns (or pinned) the engine — a second instance (which never
   sees request activity) was killing the live engine on its own stale idle
   clock.
+- v1.9: /basalt status reports the engine's live vision state (basalt's
+  /health `images` field) and warns when basalt_config.json and the running
+  engine disagree — vision applies at engine start, so a mismatch means
+  "restart to apply". The config file stays the single source of truth (the
+  plugin only reads it); no vision knob and no config rewriting, by design.
 """
 
 import csv
 import ctypes
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -885,6 +891,41 @@ def _on_api_request(**kwargs):
         time.sleep(0.5)
 
 
+def _config_vision():
+    """The vision modes basalt_config.json asks for (read-only — the config
+    file belongs to basalt and the user). None when it cannot be read, so the
+    drift check in _vision_state stays silent instead of guessing."""
+    try:
+        text = (Path(_CFG["basalt_dir"]) / "basalt_config.json").read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return None
+    return re.findall(r'"vision"\s*:\s*"([^"]*)"', text)
+
+
+def _vision_state(h: dict) -> str:
+    """Live vision text (+ trailing space) for /basalt status, with a drift
+    warning when basalt_config.json and the running engine disagree. basalt's
+    /health carries the only ground truth (images: true/false), and the config
+    only applies at engine start — a mismatch means "restart to apply"."""
+    live = h.get("images")
+    if live is None:
+        return ""
+    vis = "vision: on. " if live else "vision: off. "
+    modes = _config_vision()
+    if modes is None:
+        return vis
+    on = [m for m in modes if str(m).strip().lower() != "off"]
+    if bool(live) != bool(on):
+        if on:
+            return (vis + f'warning: basalt_config.json asks for vision "{on[0]}" '
+                    "but the running engine reports images off — vision applies at "
+                    "engine start; restart it to pick the config up. ")
+        return (vis + "warning: the running engine reports images on but "
+                "basalt_config.json does not ask for vision — it was likely "
+                "started with a --vision override. ")
+    return vis
+
+
 def _status() -> str:
     with _lock:
         proc = _state["proc"]
@@ -923,8 +964,9 @@ def _status() -> str:
                     else f"auto-stops in ~{remain}s from last use")
         else:
             mode = f"auto-stops after ~{idle_min} min from first request"
+        vis_txt = _vision_state(h)
         return (f"basalt ({_CFG['model_name']}) UP on {host}:{port} — {owner}, "
-                f"serving {age_s}. {mode}. {vram_txt}")
+                f"serving {age_s}. {mode}. {vis_txt}{vram_txt}")
     if stopped:
         extra = f" last error: {last_error}" if last_error else ""
         return f"basalt STOPPED (auto-start off){extra}. /basalt start to bring it back."

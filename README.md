@@ -31,6 +31,10 @@ chat; the engine starts headless in the background. No more running
   inside a console-less host process — and idle auto-stop restricted to the
   process that owns (or pinned) the engine, so a second plugin instance can
   never kill a live engine on a blind idle clock.
+- **v1.9**: `/basalt` status reports the engine's live vision state and warns
+  when `basalt_config.json` and the running engine disagree — vision applies
+  at engine start, so a mismatch means "restart to apply". The config file
+  stays the single source of truth (read-only to the plugin).
 
 ## Requirements
 
@@ -58,4 +62,4 @@ your card.
 
 ## Changelog
 
-See the module docstring in `basalt_endpoint.py` (v1.0 → v1.8).
+See the module docstring in `basalt_endpoint.py` (v1.0 → v1.9).
