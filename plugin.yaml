@@ -1,5 +1,5 @@
 name: basalt-endpoint
-version: "1.9"
+version: "1.12"
 provides_hooks:
   - pre_api_request
   - pre_auxiliary_call
@@ -25,7 +25,10 @@ description: >
   and idle auto-stop fires only in the process that owns (or pinned) the
   engine. v1.9: /basalt status shows the engine's live vision state and warns
   when basalt_config.json and the running engine disagree (vision applies at
-  start — a mismatch means restart to apply).
+  start — a mismatch means restart to apply). v1.10-v1.12: the lazy spawn
+  attributes the engine to the requesting conversation even when the trigger
+  carries no session (ambient-session fallback), and the task_box_hidden
+  kwarg is gone — engine rows stay visible in the task box.
   VRAM guard refuses to spawn while the llama.cpp stack holds the GPU;
   idle auto-stop releases VRAM; crash recovery with backoff; orphan adoption.
   /basalt in chat for status/start/stop.

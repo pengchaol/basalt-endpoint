@@ -86,6 +86,24 @@ Same lifecycle as lora-endpoint, adapted to Basalt's shape:
   engine disagree — vision applies at engine start, so a mismatch means
   "restart to apply". The config file stays the single source of truth (the
   plugin only reads it); no vision knob and no config rewriting, by design.
+- v1.10: session-attribution fallback for the lazy spawn. A trigger without
+  a session (auxiliary/vision auto-detect requests, recovery outside request
+  context) used to hand the registry an empty session_key — and the desktop's
+  per-session process.list never surfaces a keyless process, so the engine's
+  terminal-pane tab + live log stream silently did not exist. The spawn now
+  falls back to the ambient gateway session (the HERMES_SESSION_ID bridge in
+  gateway.session_context — the same value the registry attributes as
+  parent_session_id) when no recorded request session exists.
+- v1.11: ordering-bug fix for v1.10 — the resolution block's first line
+  called the session-env getter before its import (NameError), killing
+  lazy-spawn on every engine-down request. The first line now reads the
+  recorded request-session state; the ambient fallback stays import-guarded
+  inside the if-block. Verified with a stubbed spawn unit test.
+- v1.12: task_box_hidden kwarg dropped — the desktop row-hide consumer and
+  the gateway plumbing were reverted (PR #168658 re-scoped to the multi-GPU
+  statusbar), so engine rows stay visible. The spawn passes session_key /
+  task_id only (ownership + terminal-tab routing unchanged); the v1.7
+  TypeError fallback built for the kwarg is removed with it.
 """
 
 import csv
@@ -581,28 +599,34 @@ def _registry_spawn():
     # path keeps backslashes intact and cmd.exe applies the bat's own
     # PATH/cwd setup unchanged — the bat stays the single source of truth.
     command = f'cmd.exe /c "{bat}"'
-    # v1.7: RE-ATTACHED. The desktop app built 2026-12-12 carries the
-    # task_box_hidden row filter (PR #168658), so the spawn hands the
-    # requesting session_key + task_id back: the engine gets its terminal
-    # pane tab + live log stream, while the composer's background-task row
-    # stays hidden by the renderer filter. On an older gateway (spawn_local
-    # without the kwarg) the TypeError fallback drops it — the row returns,
-    # the tab still works.
+    # Ownership: the spawn hands the requesting session_key + task_id back so
+    # the engine gets its terminal-pane tab + live log stream. (v1.12: the
+    # task_box_hidden kwarg is gone — engine rows stay visible in the task
+    # box; PR #168658 was re-scoped to the multi-GPU statusbar.)
+    # v1.10: a recorded request session wins; otherwise fall back to the
+    # ambient gateway session (the HERMES_SESSION_ID bridge — the same value the
+    # registry attributes as parent_session_id). Sessionless triggers
+    # (auxiliary/vision auto-detect requests, recovery outside request
+    # context) used to spawn orphans: the desktop's per-session process.list
+    # never surfaces a keyless process, so the terminal-pane tab + live log
+    # stream silently did not exist.
+    session_key=_state.get("last_session_key", "")
+    if not session_key:
+        try:
+            from gateway.session_context import get_session_env
+            session_key=get_session_env("HERMES_SESSION_ID", "")
+        except Exception:  # noqa: BLE001 - older gateway without the bridge
+            session_key=""
     spawn_kwargs = {
         "command": command,
         "cwd": str(Path(_CFG["basalt_dir"])),
         "use_pty": False,
         "persist_on_release": True,
-        "session_key": _state.get("last_session_key", ""),
+        "session_key": session_key,
         "task_id": _state.get("last_task_id", ""),
-        "task_box_hidden": True,
     }
     try:
-        try:
-            session = process_registry.spawn_local(**spawn_kwargs)
-        except TypeError:
-            spawn_kwargs.pop("task_box_hidden", None)
-            session = process_registry.spawn_local(**spawn_kwargs)
+        session = process_registry.spawn_local(**spawn_kwargs)
         return session, None
     except Exception as e:  # noqa: BLE001
         return None, f"registry spawn failed ({e})"

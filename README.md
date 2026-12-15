@@ -23,9 +23,9 @@ chat; the engine starts headless in the background. No more running
   (`kill_on_app_quit`; the gateway itself outlives an app quit, so the app
   process is watched directly, armed only when it was running at spawn).
 - **v1.7**: the engine attaches to the requesting chat session (terminal tab +
-  live log) while staying out of the composer's background-task box via the
-  `task_box_hidden` spawn flag; graceful fallback when the gateway/app
-  predates that flag.
+  live log) via `session_key`/`task_id` on the registry spawn. (v1.12 removed
+  the `task_box_hidden` flag that accompanied it — engine rows stay visible
+  in the task box.)
 - **v1.8**: stray-window-proof helpers — every subprocess call passes
   `CREATE_NO_WINDOW` explicitly, so the watchdog stays window-free even
   inside a console-less host process — and idle auto-stop restricted to the
@@ -35,6 +35,11 @@ chat; the engine starts headless in the background. No more running
   when `basalt_config.json` and the running engine disagree — vision applies
   at engine start, so a mismatch means "restart to apply". The config file
   stays the single source of truth (read-only to the plugin).
+- **v1.10–v1.12**: the lazy spawn attributes the engine to the requesting
+  conversation even when the triggering request carries no session (ambient
+  session fallback — the engine's terminal tab always routes correctly);
+  `task_box_hidden` dropped in v1.12, so engine rows stay visible in the
+  task box.
 
 ## Requirements
 
@@ -62,4 +67,4 @@ your card.
 
 ## Changelog
 
-See the module docstring in `basalt_endpoint.py` (v1.0 → v1.9).
+See the module docstring in `basalt_endpoint.py` (v1.0 → v1.12).
